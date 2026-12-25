@@ -47,11 +47,31 @@ Duplicate protection means an idempotency key built from the business operation 
 
 Raw data: `results_emulator.json`.
 
+## Human approval
+
+`approval.py` adds a step where a person must approve before money moves. `test_approval.py` checks that:
+
+- nothing is paid while the workflow waits
+- an approval sent while the worker is down is not lost
+- approving twice pays once
+- a rejection, or no answer before the deadline, pays nothing
+- the payee cannot approve their own claim
+
+The approval itself is not authenticated. Anyone who can reach the scheduler can send one under any name. A real deployment needs a signed-in approver.
+
+## Tests on every change
+
+GitHub Actions (`.github/workflows/ci.yml`) starts the emulator, runs the bank tests, one trial of every scenario and the approval tests. `check_results.py` fails the build if C or D pays wrongly or leaves a claim unfinished.
+
+## Tracing
+
+The durable workers write one OpenTelemetry span per step to `traces.jsonl`, with step name, duration, claim id and workflow id. A step killed by a crash leaves no span. Traces are not sent anywhere yet. See `RUNBOOK.md`.
+
 ## What this shows
 
 - The scheduler resumed every crashed workflow. Recovery alone did not prevent double payments, because a step that already moved money can run again.
 - Payment safety came from duplicate protection at the bank.
-- Hand-written checkpoints (D) were as safe as the durable workflow (C) on this small, linear workflow, and faster. Longer workflows with human approval and timeouts are not tested yet.
+- Hand-written checkpoints (D) were as safe as the durable workflow (C) on this small, linear workflow, and faster. The A to D comparison does not include the approval step.
 
 ## Limits
 
@@ -77,6 +97,6 @@ python benchmark.py --trials 5
 
 ## Next
 
-- Human approval with delays, duplicate events and timeouts
+- Signed-in approvers
 - A small run with a real model
 - Azure deployment with Application Insights

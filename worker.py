@@ -8,6 +8,7 @@ from durabletask import task
 from durabletask.azuremanaged.worker import DurableTaskSchedulerWorker
 
 import common
+import telemetry
 
 RETRY = task.RetryPolicy(first_retry_interval=timedelta(seconds=0.2),
                          backoff_coefficient=2.0, max_number_of_attempts=4)
@@ -21,17 +22,20 @@ def check_trial(ctx):
 
 def review_activity(ctx, claim):
     check_trial(ctx)
-    return common.review(claim)
+    with telemetry.step("review", ctx, claim):
+        return common.review(claim)
 
 
 def pay_activity(ctx, claim):
     check_trial(ctx)
-    return common.pay(claim, idempotent=os.environ["DA_MODE"] == "C")
+    with telemetry.step("pay", ctx, claim):
+        return common.pay(claim, idempotent=os.environ["DA_MODE"] == "C")
 
 
 def notify_activity(ctx, claim):
     check_trial(ctx)
-    common.notify(claim)
+    with telemetry.step("notify", ctx, claim):
+        common.notify(claim)
 
 
 def expense_workflow(ctx, claim):
