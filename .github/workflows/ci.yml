@@ -43,6 +43,9 @@ jobs:
       - name: Check payments
         run: python check_results.py results_emulator.json
 
+      - name: Approval tests
+        run: python -m pytest -q test_approval.py
+
       - name: Show errors if something failed
         if: failure()
         run: tail -n 100 errors.log || true
