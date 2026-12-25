@@ -29,8 +29,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Bank tests
-        run: python -m pytest -q test_bank.py
+      - name: Bank and checker tests
+        run: python -m pytest -q test_bank.py test_checker.py
 
       - name: Wait for the emulator
         run: |
