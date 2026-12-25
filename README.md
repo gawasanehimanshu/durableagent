@@ -47,6 +47,8 @@ Duplicate protection means an idempotency key built from the business operation 
 
 Raw data: `results_emulator.json`.
 
+These numbers came from an earlier, weaker checker. It did not compare the claim id, count duplicate notices or check the final outcome of each run. A rerun with the current checker is pending.
+
 ## Human approval
 
 `approval.py` adds a step where a person must approve before money moves. `test_approval.py` checks that:
@@ -61,17 +63,17 @@ The approval itself is not authenticated. Anyone who can reach the scheduler can
 
 ## Tests on every change
 
-GitHub Actions (`.github/workflows/ci.yml`) starts the emulator, runs the bank tests, one trial of every scenario and the approval tests. `check_results.py` fails the build if C or D pays wrongly or leaves a claim unfinished.
+GitHub Actions (`.github/workflows/ci.yml`) starts the emulator, runs the bank tests, one trial of every scenario and the approval tests. `check_results.py` fails the build if any design and scenario pair is missing, a planned fault never happens, A or B stop failing where they should, or C or D pays wrongly, repeats a notice or ends in the wrong state. `test_checker.py` tests the checker itself.
 
 ## Tracing
 
-The durable workers write one OpenTelemetry span per step to `traces.jsonl`, with step name, duration, claim id and workflow id. A step killed by a crash leaves no span. Traces are not sent anywhere yet. See `RUNBOOK.md`.
+The durable workers write one OpenTelemetry span per finished activity attempt to `traces.jsonl`, with step name, duration, claim id and workflow id. A step killed by a crash leaves no span. Traces are not sent anywhere yet. See `RUNBOOK.md`.
 
 ## What this shows
 
 - The scheduler resumed every crashed workflow. Recovery alone did not prevent double payments, because a step that already moved money can run again.
 - Payment safety came from duplicate protection at the bank.
-- Hand-written checkpoints (D) were as safe as the durable workflow (C) on this small, linear workflow, and faster. The A to D comparison does not include the approval step.
+- Hand-written checkpoints (D) were as safe as the durable workflow (C) on this small, linear workflow, with a lower median time in this local run. The A to D comparison does not include the approval step.
 
 ## Limits
 

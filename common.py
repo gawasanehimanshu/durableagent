@@ -7,6 +7,8 @@ import urllib.request
 
 from agent_framework import Agent, BaseChatClient, ChatResponse, Message
 
+import bank
+
 LIMIT = 1000
 
 
@@ -17,6 +19,13 @@ def local_db():
     conn.execute("CREATE TABLE IF NOT EXISTS notices(claim TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS steps(claim TEXT, step TEXT, result TEXT,"
                  " PRIMARY KEY(claim, step))")
+    return conn
+
+
+def bank_ledger(path):
+    """Read side of the bank database, with every table present."""
+    conn = bank.connect(path)
+    conn.execute("CREATE TABLE IF NOT EXISTS faults(kind TEXT)")
     return conn
 
 
@@ -83,8 +92,12 @@ def pay(claim, idempotent):
     return receipt
 
 
-def notify(claim):
+def notify(claim, idempotent):
     crash_point("before_notify")
     conn = local_db()
-    conn.execute("INSERT INTO notices VALUES (?)", (claim["id"],))
+    if idempotent:  # one statement, so two copies cannot both insert
+        conn.execute("INSERT INTO notices SELECT ? WHERE NOT EXISTS"
+                     " (SELECT 1 FROM notices WHERE claim=?)", (claim["id"], claim["id"]))
+    else:
+        conn.execute("INSERT INTO notices VALUES (?)", (claim["id"],))
     conn.close()

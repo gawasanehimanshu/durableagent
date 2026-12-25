@@ -43,7 +43,7 @@ def main():
         step(claim, "pay", lambda: with_retry(lambda: common.pay(claim, d)), d)
     except Exception:
         sys.exit(3)  # needs a human to reconcile
-    step(claim, "notify", lambda: common.notify(claim), d)
+    step(claim, "notify", lambda: common.notify(claim, d), d)
 
 
 if __name__ == "__main__":

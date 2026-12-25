@@ -1,4 +1,4 @@
-"""One OpenTelemetry span per workflow step, written as JSON lines.
+"""One OpenTelemetry span per finished activity attempt, written as JSON lines.
 
 A step killed by a crash never ends its span, so it is missing from the file.
 The retry that follows shows up as a normal span.

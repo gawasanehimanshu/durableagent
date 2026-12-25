@@ -23,7 +23,7 @@ def approval_pay(ctx, claim):
 
 def approval_notify(ctx, claim):
     with telemetry.step("notify", ctx, claim):
-        common.notify(claim)
+        common.notify(claim, idempotent=True)
 
 
 def approval_workflow(ctx, claim):

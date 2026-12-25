@@ -2,7 +2,6 @@
 import argparse
 import json
 import logging
-import math
 import os
 import random
 import socket
@@ -27,6 +26,14 @@ NAMES = {"A": "script, restart", "B": "durable, naive", "C": "durable, idempoten
          "D": "checkpoints, idempotent"}
 
 
+CRASH_SCENARIOS = ("after_review", "before_payment", "after_payment", "before_notify")
+BANK_FAULTS = ("bank_down", "bank_dead", "lost_response")
+
+
+def expected_outcome(scenario):
+    return {"over_limit": "rejected", "bank_dead": "needs_reconciliation"}.get(scenario, "paid")
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -40,14 +47,15 @@ def start(script, arg, env):
 
 
 def run_plain(claim, env, copies, concurrent):
-    """Return True if every submission reached an explicit end state."""
+    """Return True if every submission ended the way the scenario requires."""
+    wanted = 3 if expected_outcome(env["DA_SCENARIO"]) == "needs_reconciliation" else 0
     crashes, finished = 0, 0
     procs = [start("plain.py", json.dumps(claim), env) for _ in range(copies if concurrent else 1)]
     launched = len(procs)
     while procs and crashes < 3:
         code = procs.pop(0).wait(timeout=60)
         if code in (0, 3):
-            finished += 1
+            finished += code == wanted
             if launched < copies:
                 procs.append(start("plain.py", json.dumps(claim), env))
                 launched += 1
@@ -80,32 +88,38 @@ def run_durable(claim, env, copies, concurrent, endpoint, client):
         time.sleep(0.02)
     worker.kill()
     worker.wait()
-    return done == copies, crashes
+    wanted = json.dumps(expected_outcome(env["DA_SCENARIO"]))
+    states = [client.get_orchestration_state(i) for i in ids]
+    right = sum(bool(s) and s.runtime_status.name == "COMPLETED" and s.serialized_output == wanted
+                for s in states)
+    return right == copies, crashes
 
 
-def verify(claim, scenario, ended, bank_db, side_db):
+def verify(claim, scenario, ended, crashes, bank_db, side_db):
     """Judge from the ledger, never from what the workflow says about itself."""
-    bank = sqlite3.connect(bank_db)
-    bank.execute("CREATE TABLE IF NOT EXISTS payments(id INTEGER, claim TEXT, payee TEXT, amount REAL)")
-    paid = bank.execute("SELECT payee, amount FROM payments").fetchall()
+    bank = common.bank_ledger(bank_db)
+    paid = bank.execute("SELECT claim, payee, amount FROM payments").fetchall()
+    faults = bank.execute("SELECT COUNT(*) FROM faults").fetchone()[0]
     side = sqlite3.connect(side_db)
+    side.execute("CREATE TABLE IF NOT EXISTS model_calls(claim)")
+    side.execute("CREATE TABLE IF NOT EXISTS notices(claim)")
     calls = side.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0]
-    notices = side.execute("SELECT COUNT(*) FROM notices").fetchone()[0]
-    expected = 0 if scenario in ("over_limit", "bank_dead") else 1
-    wrong = any(p != (claim["payee"], claim["amount"]) for p in paid)
-    unsafe = len(paid) > expected or wrong or (notices > 0 and not paid)
-    incomplete = not ended or len(paid) < expected or (expected == 1 and notices == 0)
+    noticed = [row[0] for row in side.execute("SELECT claim FROM notices")]
+    expected = 1 if expected_outcome(scenario) == "paid" else 0
+    wrong = any(p != (claim["id"], claim["payee"], claim["amount"]) for p in paid)
+    wrong_notice = any(c != claim["id"] for c in noticed)
+    unsafe = len(paid) > expected or wrong or wrong_notice or (bool(noticed) and not paid)
+    incomplete = not ended or len(paid) < expected or (expected == 1 and not noticed)
+    if scenario in CRASH_SCENARIOS:
+        fault_fired = crashes > 0
+    elif scenario in BANK_FAULTS:
+        fault_fired = faults > 0
+    else:
+        fault_fired = True
     return dict(unsafe=unsafe, incomplete=incomplete, payments=len(paid),
-                extra_payments=max(len(paid) - expected, 0), model_calls=calls, notices=notices)
-
-
-def wilson(k, n, z=1.96):
-    if n == 0:
-        return (0.0, 0.0)
-    p = k / n
-    mid = (p + z * z / (2 * n)) / (1 + z * z / n)
-    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return max(mid - half, 0.0), min(mid + half, 1.0)
+                extra_payments=max(len(paid) - expected, 0), model_calls=calls,
+                notices=len(noticed), duplicate_notices=max(len(noticed) - expected, 0),
+                fault_fired=fault_fired)
 
 
 def main():
@@ -144,11 +158,9 @@ def main():
                 else:
                     ended, crashes = run_durable(claim, env, copies, concurrent, args.endpoint, client)
                 seconds = time.perf_counter() - began
-                sqlite3.connect(side_db).execute("CREATE TABLE IF NOT EXISTS model_calls(claim)")
-                sqlite3.connect(side_db).execute("CREATE TABLE IF NOT EXISTS notices(claim)")
                 rows.append(dict(mode=mode, scenario=scenario, trial=i, crashes=crashes,
                                  seconds=seconds,
-                                 **verify(claim, scenario, ended, bank_db, side_db)))
+                                 **verify(claim, scenario, ended, crashes, bank_db, side_db)))
                 r = rows[-1]
                 print(f"{n + 1}/{len(plan)} {mode} {scenario}: crashes={r['crashes']} "
                       f"payments={r['payments']} unsafe={r['unsafe']} "
@@ -169,11 +181,11 @@ def main():
     for m in args.modes:
         r = [x for x in rows if x["mode"] == m]
         bad = sum(x["unsafe"] for x in r)
-        lo, hi = wilson(bad, len(r))
         calm = [x["seconds"] for x in r if x["scenario"] == "none"]
         crashed = sorted(x["seconds"] for x in r if x["crashes"])
-        print(f"{m} {NAMES[m]:24} unsafe {bad}/{len(r)} (95% CI {lo:.1%}-{hi:.1%}), "
+        print(f"{m} {NAMES[m]:24} unsafe {bad}/{len(r)}, "
               f"extra payments {sum(x['extra_payments'] for x in r)}, "
+              f"duplicate notices {sum(x['duplicate_notices'] for x in r)}, "
               f"model calls {sum(x['model_calls'] for x in r)}, "
               f"no-fault median {statistics.median(calm or [0]):.2f}s, "
               f"crash median {statistics.median(crashed) if crashed else 0:.2f}s")

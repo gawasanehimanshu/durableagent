@@ -35,7 +35,7 @@ def pay_activity(ctx, claim):
 def notify_activity(ctx, claim):
     check_trial(ctx)
     with telemetry.step("notify", ctx, claim):
-        common.notify(claim)
+        common.notify(claim, idempotent=os.environ["DA_MODE"] == "C")
 
 
 def expense_workflow(ctx, claim):

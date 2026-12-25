@@ -23,6 +23,14 @@ def connect(path):
     return conn
 
 
+def record_fault(path, kind):
+    """Keep proof that an injected fault really happened."""
+    conn = connect(path)
+    conn.execute("CREATE TABLE IF NOT EXISTS faults(kind TEXT)")
+    conn.execute("INSERT INTO faults VALUES (?)", (kind,))
+    conn.close()
+
+
 def pay(path, body):
     """Return (status, response)."""
     fingerprint = hashlib.sha256(
@@ -69,11 +77,14 @@ class Handler(BaseHTTPRequestHandler):
             used = FAULTS_USED.get(body["db"], 0)
             FAULTS_USED[body["db"]] = used + 1
         if fault == "bank_down" and used < 2:
+            record_fault(body["db"], fault)
             return self.reply(503, {"error": "unavailable"})
         if fault == "bank_dead":
+            record_fault(body["db"], fault)
             return self.reply(503, {"error": "unavailable"})
         status, data = pay(body["db"], body)
         if fault == "lost_response" and used == 0:
+            record_fault(body["db"], fault)
             self.close_connection = True
             return None  # money moved, caller never hears back
         return self.reply(status, data)
