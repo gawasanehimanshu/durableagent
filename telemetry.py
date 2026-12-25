@@ -8,6 +8,7 @@ import os
 
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SimpleSpanProcessor
+from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 
 _tracer = None
 
@@ -16,7 +17,8 @@ def _get_tracer():
     global _tracer
     if _tracer is None:
         out = open(os.environ.get("DA_TRACE", "traces.jsonl"), "a")
-        provider = TracerProvider()
+        # The scheduler can pass down a "do not sample" parent. Record every step anyway.
+        provider = TracerProvider(sampler=ALWAYS_ON)
         provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter(
             out=out, formatter=lambda span: span.to_json(indent=None) + "\n")))
         _tracer = provider.get_tracer("durableagent")
