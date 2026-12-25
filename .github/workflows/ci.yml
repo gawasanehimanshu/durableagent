@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      dts-emulator:
+        image: mcr.microsoft.com/dts/dts-emulator:latest
+        ports:
+          - 8080:8080
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Bank tests
+        run: python -m pytest -q test_bank.py
+
+      - name: Wait for the emulator
+        run: |
+          timeout 60 bash -c 'until (echo > /dev/tcp/127.0.0.1/8080) 2>/dev/null; do sleep 2; done'
+          sleep 10
+
+      - name: Crash tests
+        run: python benchmark.py --trials 1
+
+      - name: Check payments
+        run: python check_results.py results_emulator.json
+
+      - name: Show errors if something failed
+        if: failure()
+        run: tail -n 100 errors.log || true
